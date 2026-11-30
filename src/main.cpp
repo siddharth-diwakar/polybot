@@ -169,7 +169,18 @@ int main(int argc, char *argv[]) {
                      << "  Last best bid: "
                      << (summary.last_best_bid.empty() ? "none" : summary.last_best_bid) << '\n'
                      << "  Last best ask: "
-                     << (summary.last_best_ask.empty() ? "none" : summary.last_best_ask) << '\n';
+                     << (summary.last_best_ask.empty() ? "none" : summary.last_best_ask) << '\n'
+                     << "  Last spread: "
+                     << (summary.last_spread.empty() ? "none" : summary.last_spread) << '\n'
+                     << "  Spread range: ";
+                if (summary.spread_samples == 0) {
+                    cout << "none\n";
+                } else {
+                    cout << summary.min_spread << " to " << summary.max_spread << '\n';
+                }
+                cout << "  Spread samples: " << summary.spread_samples
+                     << ", missing sides: " << summary.missing_side_samples
+                     << ", crossed books: " << summary.crossed_samples << '\n';
             }
             return 0;
         }

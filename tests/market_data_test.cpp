@@ -127,9 +127,34 @@ int main() {
                   summaries[0].book_changes == 1 && summaries[0].last_best_bid == "0.3" &&
                   summaries[0].first_observed_at_utc == "2026-11-30T12:00:00Z" &&
                   summaries[0].last_observed_at_utc == "2026-11-30T12:02:00Z" &&
+                  summaries[0].spread_samples == 3 && summaries[0].min_spread == "0.5" &&
+                  summaries[0].max_spread == "0.6" && summaries[0].last_spread == "0.5" &&
                   summaries[1].samples == 3 && summaries[1].book_changes == 0 &&
-                  summaries[1].last_best_bid.empty(),
+                  summaries[1].last_best_bid.empty() &&
+                  summaries[1].missing_side_samples == 3 && summaries[1].spread_samples == 0,
               "Summary must handle multiline CSV fields and track book changes per outcome");
+
+        changed_quotes[0].best_bid = PriceLevel{"0.0010", "4"};
+        changed_quotes[0].best_ask = PriceLevel{"0.01050", "6"};
+        append_csv(log_path.string(), log_market, changed_quotes, "2026-11-30T12:03:00Z");
+        auto with_precision = summarize_csv(log_path.string());
+        check(with_precision[0].min_spread == "0.0095" &&
+                  with_precision[0].max_spread == "0.6" &&
+                  with_precision[0].last_spread == "0.0095",
+              "Spread subtraction must preserve decimal precision");
+
+        changed_quotes[0].best_bid = PriceLevel{"0.9", "4"};
+        changed_quotes[0].best_ask = PriceLevel{"0.8", "6"};
+        append_csv(log_path.string(), log_market, changed_quotes, "2026-11-30T12:04:00Z");
+        const auto crossed = summarize_csv(log_path.string());
+        check(crossed[0].crossed_samples == 1 && crossed[0].spread_samples == 4 &&
+                  crossed[0].last_spread == "crossed",
+              "Crossed books must be reported outside the spread range");
+
+        changed_quotes[0].best_bid = PriceLevel{"1.0001", "4"};
+        append_csv(log_path.string(), log_market, changed_quotes, "2026-11-30T12:05:00Z");
+        expect_error([&] { summarize_csv(log_path.string()); },
+                     "Out-of-range quote prices must fail");
 
         {
             ofstream wrong_header(log_path, ios::trunc);

@@ -37,7 +37,7 @@ The first sample runs immediately. Each later sample starts after the requested 
 ./build/polybot summarize build/quotes.csv
 ```
 
-This command reads the CSV without making API requests. For each market outcome it reports the number of rows, changes between consecutive book hashes, the first and last recorded UTC times, and the last recorded best bid and ask. It rejects malformed CSV rows, including broken quoting.
+This command reads the CSV without making API requests. For each market outcome it reports the number of rows, changes between consecutive book hashes, the first and last recorded UTC times, and the last recorded best bid and ask. It also shows the last bid-ask spread and the smallest and largest spreads in the log. A spread is the best ask minus the best bid; the calculation uses decimal digits without floating-point rounding. Rows missing either side have no spread, while crossed books (best bid above best ask) are counted separately and excluded from the spread range. The command rejects malformed CSV rows, including broken quoting and invalid prices. See Polymarket's [price and order-book explanation](https://docs.polymarket.com/concepts/prices-orderbook) for how bid, ask, and spread relate.
 
 ## What is here
 
