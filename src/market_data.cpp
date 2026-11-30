@@ -84,6 +84,34 @@ Quote parse_quote(const json &book, const string &asset_id) {
                  book.at("hash").get<string>()};
 }
 
+array<Quote, 2> parse_books(const json &books, const array<Outcome, 2> &outcomes) {
+    if (!books.is_array() || books.size() != outcomes.size()) {
+        throw runtime_error("Expected one order book per outcome");
+    }
+    array<optional<Quote>, 2> matched;
+    for (const auto &book : books) {
+        const auto asset_id = book.at("asset_id").get<string>();
+        bool found = false;
+        for (size_t i = 0; i < outcomes.size(); ++i) {
+            if (asset_id == outcomes[i].asset_id) {
+                if (matched[i]) {
+                    throw runtime_error("Duplicate order book for asset ID: " + asset_id);
+                }
+                matched[i] = parse_quote(book, asset_id);
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            throw runtime_error("Unexpected order book asset ID: " + asset_id);
+        }
+    }
+    if (!matched[0] || !matched[1]) {
+        throw runtime_error("Missing order book for a market outcome");
+    }
+    return {*matched[0], *matched[1]};
+}
+
 string csv_snapshot(const Market &market, const array<Quote, 2> &quotes,
                     const string &observed_at_utc) {
     string rows;

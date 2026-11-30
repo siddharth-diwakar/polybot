@@ -32,5 +32,7 @@ struct Quote {
 
 Market parse_market(const nlohmann::json &details);
 Quote parse_quote(const nlohmann::json &book, const std::string &asset_id);
+std::array<Quote, 2> parse_books(const nlohmann::json &books,
+                                 const std::array<Outcome, 2> &outcomes);
 std::string csv_snapshot(const Market &market, const std::array<Quote, 2> &quotes,
                          const std::string &observed_at_utc);

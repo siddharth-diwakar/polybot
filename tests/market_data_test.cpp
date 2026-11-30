@@ -1,8 +1,12 @@
 #include "market_data.hpp"
+#include "quote_log.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <array>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -73,6 +77,19 @@ int main() {
         expect_error([&] { parse_quote(book, "v1-no"); },
                      "A book for a different outcome must fail");
 
+        auto other_book = book;
+        other_book["asset_id"] = "v1-no";
+        other_book["hash"] = "book-2";
+        const auto reversed_books = parse_books(json::array({other_book, book}), v1.outcomes);
+        check(reversed_books[0].book_hash == "book-1" &&
+                  reversed_books[1].book_hash == "book-2",
+              "Batch books must be matched by asset ID, regardless of response order");
+        expect_error([&] { parse_books(json::array({book, book}), v1.outcomes); },
+                     "Duplicate batch books must fail");
+        other_book["asset_id"] = "unknown";
+        expect_error([&] { parse_books(json::array({book, other_book}), v1.outcomes); },
+                     "Unexpected batch books must fail");
+
         auto empty_book = book;
         empty_book["bids"] = json::array();
         empty_book["asks"] = json::array();
@@ -86,6 +103,28 @@ int main() {
                   "\"2026-11-30T12:00:00Z\",\"test-market\",\"A \"\"quoted\"\" question?\",\"v1\",\"Yes\",\"v1-yes\",\"0.2\",\"5\",\"0.8\",\"7\",\"book-1\"\n"
                   "\"2026-11-30T12:00:00Z\",\"test-market\",\"A \"\"quoted\"\" question?\",\"v1\",\"No\",\"v1-no\",\"\",\"\",\"\",\"\",\"book-1\"\n",
               "CSV snapshot must escape text and preserve absent quotes");
+
+        const auto unique_suffix = chrono::steady_clock::now().time_since_epoch().count();
+        const auto log_path =
+            filesystem::temp_directory_path() / ("polybot-quote-log-" + to_string(unique_suffix));
+        append_csv(log_path.string(), v1, quotes, "2026-11-30T12:00:00Z");
+        append_csv(log_path.string(), v1, quotes, "2026-11-30T12:01:00Z");
+        ifstream logged(log_path);
+        string line;
+        size_t line_count = 0;
+        while (getline(logged, line)) {
+            ++line_count;
+        }
+        check(line_count == 5, "Two samples must produce one header and four data rows");
+        logged.close();
+
+        {
+            ofstream wrong_header(log_path, ios::trunc);
+            wrong_header << "some,other,format\n";
+        }
+        expect_error([&] { append_csv(log_path.string(), v1, quotes, "2026-11-30T12:02:00Z"); },
+                     "Appending to a CSV with a different header must fail");
+        filesystem::remove(log_path);
     } catch (const exception &error) {
         cerr << "Test failed: " << error.what() << '\n';
         return 1;

@@ -7,7 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(CURL REQUIRED)
 
-add_library(polybot_market_data src/market_data.cpp)
+add_library(polybot_market_data src/market_data.cpp src/quote_log.cpp)
 target_include_directories(polybot_market_data PUBLIC src third_party)
 target_compile_options(polybot_market_data PRIVATE -Wall -Wextra -Wpedantic)
 

@@ -15,22 +15,31 @@ ctest --test-dir build --output-on-failure
 
 `cmake -S . -B build` creates the build instructions in `build/`. `cmake --build build` compiles the program, and `ctest` runs its offline parsing tests. The last command lists five markets, selects the first, and prints both outcomes' asset IDs, best bids, best asks, and available sizes. To inspect a specific market, copy a slug from the list and run `./build/polybot YOUR_SLUG`. The `compile_commands.json` file in `build/` lets C++ editor tools understand the project.
 
-## Record a quote snapshot
+## Collect quotes
 
 ```sh
 ./build/polybot YOUR_SLUG --csv build/quotes.csv
 ```
 
-Each run appends one row per outcome to the CSV file, adding a header if the file is empty. The timestamp records when this program finished reading the books, in UTC; the two books are fetched in sequence, so the rows are not an atomic exchange snapshot. Empty bids or asks produce empty price and size fields. The book hash can help identify repeated reads of an unchanged book. Running the command again adds another pair of rows. Files under `build/` are ignored by Git.
+Each run appends one row per outcome to the CSV file, adding a header if the file is empty. The program requests both order books together through Polymarket's [batch order-book endpoint](https://docs.polymarket.com/market-data/prices-order-books). The shared UTC timestamp records when this program finished reading the response; it does not claim an atomic exchange snapshot. Empty bids or asks produce empty price and size fields. The book hash can help identify repeated reads of an unchanged book. Running the command again adds another pair of rows. Files under `build/` are ignored by Git.
+
+To collect a fixed series of snapshots, provide the market slug, CSV path, sample count, and interval in seconds:
+
+```sh
+./build/polybot YOUR_SLUG --csv build/quotes.csv --samples 10 --interval 60
+```
+
+The first sample runs immediately. Each later sample starts after the requested interval from the previous completed sample, so network time adds to the cadence. The interval must be at least one second. Each completed sample is flushed to disk; if a later request fails or you stop the program, earlier rows remain. The program rejects an existing file whose CSV header does not match its quote format.
 
 ## What is here
 
 | File | Purpose |
 | --- | --- |
 | `CMakeLists.txt` | Defines the C++20 executable, market-data library, and offline test. |
-| `src/main.cpp` | Fetches public market details and both order books, then prints or records the quotes. |
-| `src/market_data.hpp`, `src/market_data.cpp` | Parse V1/V2 market data and order books, and format CSV rows. |
-| `tests/market_data_test.cpp` | Checks the two market versions, book handling, and CSV output without network access. |
+| `src/main.cpp` | Fetches public market details and repeated batch order books, then prints or records the quotes. |
+| `src/market_data.hpp`, `src/market_data.cpp` | Parse V1/V2 market data and batch order books, and format CSV rows. |
+| `src/quote_log.hpp`, `src/quote_log.cpp` | Append compatible quote rows to a local CSV file. |
+| `tests/market_data_test.cpp` | Checks market versions, batch books, and CSV logging without network access. |
 | `third_party/nlohmann/json.hpp` | Pinned JSON parser, version 3.12.0; included locally so builds work offline. |
 | `.gitignore` | Keeps build output and local `.env` secrets out of Git. |
 

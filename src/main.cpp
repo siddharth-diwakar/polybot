@@ -1,51 +1,78 @@
 #include "market_data.hpp"
+#include "quote_log.hpp"
 
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <ctime>
-#include <fstream>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 using namespace std;
 
 namespace {
 
-constexpr auto csv_header = "observed_at_utc,market_slug,question,version,outcome,asset_id,"
-                            "best_bid,bid_size,best_ask,ask_size,book_hash\n";
-
 struct Options {
     string slug;
     string csv_path;
+    size_t samples = 1;
+    size_t interval_seconds = 0;
     bool help = false;
 };
 
+size_t parse_number(const string &text, const string &option, size_t maximum) {
+    size_t number = 0;
+    const auto [end, error] = from_chars(text.data(), text.data() + text.size(), number);
+    if (error != errc{} || end != text.data() + text.size() || number == 0 || number > maximum) {
+        throw runtime_error(option + " must be a whole number from 1 to " + to_string(maximum));
+    }
+    return number;
+}
+
 Options parse_options(int argc, char *argv[]) {
     Options options;
+    bool saw_samples = false;
+    bool saw_interval = false;
     for (int i = 1; i < argc; ++i) {
         const string argument = argv[i];
         if (argument == "--help" || argument == "-h") {
             options.help = true;
-        } else if (argument == "--csv" && i + 1 < argc) {
+        } else if (argument == "--csv" && i + 1 < argc && options.csv_path.empty() &&
+                   argv[i + 1][0] != '-') {
             options.csv_path = argv[++i];
             if (options.csv_path.empty()) {
                 throw runtime_error("CSV path cannot be empty");
             }
+        } else if (argument == "--samples" && i + 1 < argc && !saw_samples) {
+            options.samples = parse_number(argv[++i], "--samples", 10000);
+            saw_samples = true;
+        } else if (argument == "--interval" && i + 1 < argc && !saw_interval) {
+            options.interval_seconds = parse_number(argv[++i], "--interval", 86400);
+            saw_interval = true;
         } else if (!argument.empty() && argument[0] != '-' && options.slug.empty()) {
             options.slug = argument;
         } else {
-            throw runtime_error("Usage: polybot [market-slug] [--csv FILE]");
+            throw runtime_error("Usage: polybot [market-slug] [--csv FILE] "
+                                "[--samples N --interval SECONDS]");
         }
     }
     if (!options.slug.empty() && options.slug.find_first_not_of(
                                      "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") !=
                                      string::npos) {
         throw runtime_error("Market slug must contain only letters, digits, and hyphens");
+    }
+    if (options.samples > 1 &&
+        (options.slug.empty() || options.csv_path.empty() || options.interval_seconds == 0)) {
+        throw runtime_error("Repeated sampling requires a market slug, --csv, and --interval");
+    }
+    if (saw_interval && options.samples == 1) {
+        throw runtime_error("--interval requires --samples greater than 1");
     }
     return options;
 }
@@ -58,7 +85,8 @@ size_t append_response(char *data, size_t size, size_t count, void *user_data) {
     return bytes;
 }
 
-string get_url(const string &url) {
+string request_url(const string &url, const string *post_body = nullptr) {
+    unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(nullptr, curl_slist_free_all);
     unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
     if (!curl) {
         throw runtime_error("Could not initialize libcurl");
@@ -70,6 +98,15 @@ string get_url(const string &url) {
     curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &body);
     curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 15L);
     curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, "polybot-learning/0.2");
+    if (post_body != nullptr) {
+        headers.reset(curl_slist_append(nullptr, "Content-Type: application/json"));
+        if (!headers) {
+            throw runtime_error("Could not create HTTP headers");
+        }
+        curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers.get());
+        curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDS, post_body->c_str());
+        curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDSIZE, static_cast<long>(post_body->size()));
+    }
 
     const CURLcode result = curl_easy_perform(curl.get());
     long status = 0;
@@ -96,23 +133,6 @@ string utc_now() {
     return timestamp;
 }
 
-void append_csv(const string &path, const Market &market, const array<Quote, 2> &quotes) {
-    ifstream existing(path, ios::binary | ios::ate);
-    const bool needs_header = !existing || existing.tellg() == 0;
-    ofstream output(path, ios::app);
-    if (!output) {
-        throw runtime_error("Could not open CSV file: " + path);
-    }
-    if (needs_header) {
-        output << csv_header;
-    }
-    output << csv_snapshot(market, quotes, utc_now());
-    output.flush();
-    if (!output) {
-        throw runtime_error("Could not write CSV file: " + path);
-    }
-}
-
 void print_quote(const Outcome &outcome, const Quote &quote) {
     cout << "\nOrder book for " << outcome.label << ":\n";
     cout << "Best bid: " << (quote.best_bid ? quote.best_bid->price : "none");
@@ -133,14 +153,15 @@ int main(int argc, char *argv[]) {
     try {
         const auto options = parse_options(argc, argv);
         if (options.help) {
-            cout << "Usage: polybot [market-slug] [--csv FILE]\n"
-                    "Reads public market details and quotes; --csv appends one snapshot.\n";
+            cout << "Usage: polybot [market-slug] [--csv FILE] "
+                    "[--samples N --interval SECONDS]\n"
+                    "Reads public quotes. Repeated samples require a slug and CSV file.\n";
             return 0;
         }
 
         string chosen_slug = options.slug;
         if (chosen_slug.empty()) {
-            const auto response = nlohmann::json::parse(get_url(
+            const auto response = nlohmann::json::parse(request_url(
                 "https://gamma-api.polymarket.com/markets/keyset?closed=false&limit=5"));
             for (const auto &market : response.at("markets")) {
                 const auto slug = market.at("slug").get<string>();
@@ -156,7 +177,7 @@ int main(int argc, char *argv[]) {
         }
 
         const auto details = nlohmann::json::parse(
-            get_url("https://gamma-api.polymarket.com/markets/slug/" + chosen_slug));
+            request_url("https://gamma-api.polymarket.com/markets/slug/" + chosen_slug));
         const auto market = parse_market(details);
         cout << "\nSelected market: " << market.question << '\n';
         cout << "Version: " << market.version << '\n';
@@ -172,17 +193,28 @@ int main(int argc, char *argv[]) {
             return 0;
         }
 
-        array<Quote, 2> quotes;
-        for (size_t i = 0; i < market.outcomes.size(); ++i) {
-            const auto &outcome = market.outcomes[i];
-            const auto book = nlohmann::json::parse(
-                get_url("https://clob.polymarket.com/book?token_id=" + outcome.asset_id));
-            quotes[i] = parse_quote(book, outcome.asset_id);
-            print_quote(outcome, quotes[i]);
+        nlohmann::json book_request = nlohmann::json::array();
+        for (const auto &outcome : market.outcomes) {
+            book_request.push_back({{"token_id", outcome.asset_id}});
         }
-        if (!options.csv_path.empty()) {
-            append_csv(options.csv_path, market, quotes);
-            cout << "Appended two quote rows to " << options.csv_path << '\n';
+        const string book_request_body = book_request.dump();
+        for (size_t sample = 0; sample < options.samples; ++sample) {
+            if (sample != 0) {
+                this_thread::sleep_for(chrono::seconds(options.interval_seconds));
+            }
+            const auto books = nlohmann::json::parse(
+                request_url("https://clob.polymarket.com/books", &book_request_body));
+            const auto quotes = parse_books(books, market.outcomes);
+            if (options.samples > 1) {
+                cout << "\nSample " << sample + 1 << '/' << options.samples << '\n';
+            }
+            for (size_t i = 0; i < market.outcomes.size(); ++i) {
+                print_quote(market.outcomes[i], quotes[i]);
+            }
+            if (!options.csv_path.empty()) {
+                append_csv(options.csv_path, market, quotes, utc_now());
+                cout << "Appended two quote rows to " << options.csv_path << '\n';
+            }
         }
     } catch (const exception &error) {
         cerr << "Error: " << error.what() << '\n';
