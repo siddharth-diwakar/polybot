@@ -166,6 +166,11 @@ int main(int argc, char *argv[]) {
                      << summary.book_changes << '\n'
                      << "  First observed: " << summary.first_observed_at_utc << '\n'
                      << "  Last observed:  " << summary.last_observed_at_utc << '\n'
+                     << "  Last book time (epoch ms): "
+                     << (summary.last_book_timestamp_ms.empty()
+                             ? "unavailable"
+                             : summary.last_book_timestamp_ms)
+                     << '\n'
                      << "  Last best bid: "
                      << (summary.last_best_bid.empty() ? "none" : summary.last_best_bid) << '\n'
                      << "  Last best ask: "

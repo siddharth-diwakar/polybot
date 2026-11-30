@@ -65,6 +65,7 @@ int main() {
 
         const json book = {{"asset_id", "v1-yes"},
                            {"hash", "book-1"},
+                           {"timestamp", "1782753357257"},
                            {"bids", json::array({{{"price", "0.1"}, {"size", "10"}},
                                                  {{"price", "0.2"}, {"size", "5"}}})},
                            {"asks", json::array({{{"price", "0.9"}, {"size", "3"}},
@@ -72,8 +73,20 @@ int main() {
         const auto quote = parse_quote(book, "v1-yes");
         check(quote.best_bid && quote.best_bid->price == "0.2" && quote.best_bid->size == "5" &&
                   quote.best_ask && quote.best_ask->price == "0.8" &&
-                  quote.best_ask->size == "7",
+                  quote.best_ask->size == "7" &&
+                  quote.book_timestamp_ms == "1782753357257",
               "Best bid and ask must use the last price levels");
+        auto numeric_timestamp_book = book;
+        numeric_timestamp_book["timestamp"] = 1782753357257ULL;
+        check(parse_quote(numeric_timestamp_book, "v1-yes").book_timestamp_ms ==
+                  "1782753357257",
+              "Numeric book timestamps must be preserved as epoch milliseconds");
+        numeric_timestamp_book["timestamp"] = nullptr;
+        check(parse_quote(numeric_timestamp_book, "v1-yes").book_timestamp_ms.empty(),
+              "Missing book timestamps must remain optional");
+        numeric_timestamp_book["timestamp"] = "bad-time";
+        expect_error([&] { parse_quote(numeric_timestamp_book, "v1-yes"); },
+                     "Invalid book timestamps must fail");
         expect_error([&] { parse_quote(book, "v1-no"); },
                      "A book for a different outcome must fail");
 
@@ -98,11 +111,14 @@ int main() {
               "Empty books must have no best quote");
 
         const array<Quote, 2> quotes{quote, empty_quote};
-        const auto csv = csv_snapshot(v1, quotes, "2026-11-30T12:00:00Z");
+        const auto csv = csv_snapshot(v1, quotes, "2026-11-30T12:00:00Z", false);
         check(csv ==
                   "\"2026-11-30T12:00:00Z\",\"test-market\",\"A \"\"quoted\"\" question?\",\"v1\",\"Yes\",\"v1-yes\",\"0.2\",\"5\",\"0.8\",\"7\",\"book-1\"\n"
                   "\"2026-11-30T12:00:00Z\",\"test-market\",\"A \"\"quoted\"\" question?\",\"v1\",\"No\",\"v1-no\",\"\",\"\",\"\",\"\",\"book-1\"\n",
               "CSV snapshot must escape text and preserve absent quotes");
+        check(csv_snapshot(v1, quotes, "2026-11-30T12:00:00Z").find(
+                  "\"book-1\",\"1782753357257\"\n") != string::npos,
+              "New CSV snapshots must include the source book timestamp");
 
         const auto unique_suffix = chrono::steady_clock::now().time_since_epoch().count();
         const auto log_path =
@@ -119,7 +135,7 @@ int main() {
         string header;
         getline(logged, header);
         check(header == "observed_at_utc,market_slug,question,version,outcome,asset_id,"
-                        "best_bid,bid_size,best_ask,ask_size,book_hash",
+                        "best_bid,bid_size,best_ask,ask_size,book_hash,book_timestamp_ms",
               "The CSV header must be written once");
         logged.close();
         const auto summaries = summarize_csv(log_path.string());
@@ -127,6 +143,7 @@ int main() {
                   summaries[0].book_changes == 1 && summaries[0].last_best_bid == "0.3" &&
                   summaries[0].first_observed_at_utc == "2026-11-30T12:00:00Z" &&
                   summaries[0].last_observed_at_utc == "2026-11-30T12:02:00Z" &&
+                  summaries[0].last_book_timestamp_ms == "1782753357257" &&
                   summaries[0].spread_samples == 3 && summaries[0].min_spread == "0.5" &&
                   summaries[0].max_spread == "0.6" && summaries[0].last_spread == "0.5" &&
                   summaries[1].samples == 3 && summaries[1].book_changes == 0 &&
@@ -155,6 +172,33 @@ int main() {
         append_csv(log_path.string(), log_market, changed_quotes, "2026-11-30T12:05:00Z");
         expect_error([&] { summarize_csv(log_path.string()); },
                      "Out-of-range quote prices must fail");
+
+        const auto legacy_path = filesystem::temp_directory_path() /
+                                 ("polybot-legacy-log-" + to_string(unique_suffix));
+        const string legacy_header =
+            "observed_at_utc,market_slug,question,version,outcome,asset_id,"
+            "best_bid,bid_size,best_ask,ask_size,book_hash";
+        {
+            ofstream legacy(legacy_path);
+            legacy << legacy_header << '\n'
+                   << csv_snapshot(v1, quotes, "2026-11-30T12:00:00Z", false);
+        }
+        append_csv(legacy_path.string(), v1, quotes, "2026-11-30T12:01:00Z");
+        const auto legacy_summaries = summarize_csv(legacy_path.string());
+        check(legacy_summaries.size() == 2 && legacy_summaries[0].samples == 2 &&
+                  legacy_summaries[0].last_book_timestamp_ms.empty(),
+              "Existing CSV logs must remain appendable and readable");
+        filesystem::remove(legacy_path);
+
+        changed_quotes[0].best_bid = PriceLevel{"0.3", "4"};
+        changed_quotes[0].book_timestamp_ms = "bad-time";
+        {
+            ofstream invalid_time(log_path, ios::trunc);
+            invalid_time << header << '\n'
+                         << csv_snapshot(v1, changed_quotes, "2026-11-30T12:05:00Z");
+        }
+        expect_error([&] { summarize_csv(log_path.string()); },
+                     "Invalid source timestamps in new CSV logs must fail");
 
         {
             ofstream wrong_header(log_path, ios::trunc);

@@ -1,5 +1,7 @@
 #include "market_data.hpp"
 
+#include <algorithm>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 
@@ -49,6 +51,30 @@ string csv_field(const string &value) {
     return escaped;
 }
 
+string book_timestamp(const json &book) {
+    if (!book.contains("timestamp") || book.at("timestamp").is_null()) {
+        return "";
+    }
+    const auto &value = book.at("timestamp");
+    string timestamp;
+    if (value.is_string()) {
+        timestamp = value.get<string>();
+    } else if (value.is_number_unsigned()) {
+        timestamp = to_string(value.get<uint64_t>());
+    } else if (value.is_number_integer() && value.get<int64_t>() >= 0) {
+        timestamp = to_string(value.get<int64_t>());
+    } else {
+        throw runtime_error("Invalid order-book timestamp");
+    }
+    if (timestamp.empty() ||
+        !all_of(timestamp.begin(), timestamp.end(), [](unsigned char character) {
+            return character >= '0' && character <= '9';
+        })) {
+        throw runtime_error("Invalid order-book timestamp");
+    }
+    return timestamp;
+}
+
 } // namespace
 
 Market parse_market(const json &details) {
@@ -81,7 +107,7 @@ Quote parse_quote(const json &book, const string &asset_id) {
         throw runtime_error("Order book asset ID does not match the market");
     }
     return Quote{best_level(book.at("bids")), best_level(book.at("asks")),
-                 book.at("hash").get<string>()};
+                 book.at("hash").get<string>(), book_timestamp(book)};
 }
 
 array<Quote, 2> parse_books(const json &books, const array<Outcome, 2> &outcomes) {
@@ -113,7 +139,7 @@ array<Quote, 2> parse_books(const json &books, const array<Outcome, 2> &outcomes
 }
 
 string csv_snapshot(const Market &market, const array<Quote, 2> &quotes,
-                    const string &observed_at_utc) {
+                    const string &observed_at_utc, bool include_book_timestamp) {
     string rows;
     for (size_t i = 0; i < market.outcomes.size(); ++i) {
         const auto &outcome = market.outcomes[i];
@@ -135,7 +161,11 @@ string csv_snapshot(const Market &market, const array<Quote, 2> &quotes,
             }
             rows += csv_field(fields[column]);
         }
-        rows += ',' + csv_field(quote.book_hash) + '\n';
+        rows += ',' + csv_field(quote.book_hash);
+        if (include_book_timestamp) {
+            rows += ',' + csv_field(quote.book_timestamp_ms);
+        }
+        rows += '\n';
     }
     return rows;
 }

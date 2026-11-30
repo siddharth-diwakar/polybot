@@ -20,6 +20,7 @@ struct QuoteSummary {
     std::string last_observed_at_utc;
     std::string last_best_bid;
     std::string last_best_ask;
+    std::string last_book_timestamp_ms;
     std::string last_spread;
     std::string min_spread;
     std::string max_spread;

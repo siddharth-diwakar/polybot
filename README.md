@@ -21,7 +21,9 @@ ctest --test-dir build --output-on-failure
 ./build/polybot YOUR_SLUG --csv build/quotes.csv
 ```
 
-Each run appends one row per outcome to the CSV file, adding a header if the file is empty. The program requests both order books together through Polymarket's [batch order-book endpoint](https://docs.polymarket.com/market-data/prices-order-books). The shared UTC timestamp records when this program finished reading the response; it does not claim an atomic exchange snapshot. Empty bids or asks produce empty price and size fields. The book hash can help identify repeated reads of an unchanged book. Running the command again adds another pair of rows. Files under `build/` are ignored by Git.
+Each run appends one row per outcome to the CSV file, adding a header if the file is empty. The program requests both order books together through Polymarket's [batch order-book endpoint](https://docs.polymarket.com/market-data/prices-order-books). The shared `observed_at_utc` value records when this program finished reading the response; it does not claim an atomic exchange snapshot. New logs also include each outcome's `book_timestamp_ms` from the API, when available, as Unix epoch milliseconds. This lets you compare the book's source time with the program's observation time. Empty bids or asks produce empty price and size fields. The book hash can help identify repeated reads of an unchanged book. Running the command again adds another pair of rows. Files under `build/` are ignored by Git.
+
+Logs made before `book_timestamp_ms` was added remain readable and appendable. The program keeps their original 11-column format; use a new CSV file to start recording the source timestamp.
 
 To collect a fixed series of snapshots, provide the market slug, CSV path, sample count, and interval in seconds:
 
@@ -37,7 +39,7 @@ The first sample runs immediately. Each later sample starts after the requested 
 ./build/polybot summarize build/quotes.csv
 ```
 
-This command reads the CSV without making API requests. For each market outcome it reports the number of rows, changes between consecutive book hashes, the first and last recorded UTC times, and the last recorded best bid and ask. It also shows the last bid-ask spread and the smallest and largest spreads in the log. A spread is the best ask minus the best bid; the calculation uses decimal digits without floating-point rounding. Rows missing either side have no spread, while crossed books (best bid above best ask) are counted separately and excluded from the spread range. The command rejects malformed CSV rows, including broken quoting and invalid prices. See Polymarket's [price and order-book explanation](https://docs.polymarket.com/concepts/prices-orderbook) for how bid, ask, and spread relate.
+This command reads the CSV without making API requests. For each market outcome it reports the number of rows, changes between consecutive book hashes, the first and last recorded UTC times, the last source book time if recorded, and the last recorded best bid and ask. It also shows the last bid-ask spread and the smallest and largest spreads in the log. A spread is the best ask minus the best bid; the calculation uses decimal digits without floating-point rounding. Rows missing either side have no spread, while crossed books (best bid above best ask) are counted separately and excluded from the spread range. The command rejects malformed CSV rows, including broken quoting and invalid prices. See Polymarket's [price and order-book explanation](https://docs.polymarket.com/concepts/prices-orderbook) for how bid, ask, and spread relate.
 
 ## What is here
 

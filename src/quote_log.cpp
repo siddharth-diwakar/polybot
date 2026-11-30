@@ -15,8 +15,10 @@ using namespace std;
 
 namespace {
 
-constexpr auto csv_header = "observed_at_utc,market_slug,question,version,outcome,asset_id,"
-                            "best_bid,bid_size,best_ask,ask_size,book_hash";
+constexpr auto csv_header_v1 = "observed_at_utc,market_slug,question,version,outcome,asset_id,"
+                               "best_bid,bid_size,best_ask,ask_size,book_hash";
+constexpr auto csv_header_v2 = "observed_at_utc,market_slug,question,version,outcome,asset_id,"
+                               "best_bid,bid_size,best_ask,ask_size,book_hash,book_timestamp_ms";
 
 enum class FieldState { Start, Plain, Quoted, Closed };
 
@@ -187,7 +189,6 @@ void record_spread(QuoteSummary &summary, const optional<DecimalPrice> &bid,
 
 void append_csv(const string &path, const Market &market, const array<Quote, 2> &quotes,
                 const string &observed_at_utc) {
-    const auto rows = csv_snapshot(market, quotes, observed_at_utc);
     error_code filesystem_error;
     const bool exists = filesystem::exists(path, filesystem_error);
     if (filesystem_error) {
@@ -195,6 +196,7 @@ void append_csv(const string &path, const Market &market, const array<Quote, 2> 
     }
 
     bool needs_header = true;
+    bool include_book_timestamp = true;
     if (exists) {
         ifstream input(path, ios::binary);
         if (!input) {
@@ -202,21 +204,23 @@ void append_csv(const string &path, const Market &market, const array<Quote, 2> 
         }
         string header;
         if (getline(input, header)) {
-            if (header != csv_header || input.eof()) {
+            if (input.eof() || (header != csv_header_v1 && header != csv_header_v2)) {
                 throw runtime_error("CSV file has a different or incomplete header: " + path);
             }
             needs_header = false;
+            include_book_timestamp = header == csv_header_v2;
         } else if (!input.eof()) {
             throw runtime_error("Could not read CSV file: " + path);
         }
     }
 
+    const auto rows = csv_snapshot(market, quotes, observed_at_utc, include_book_timestamp);
     ofstream output(path, ios::app | ios::binary);
     if (!output) {
         throw runtime_error("Could not open CSV file: " + path);
     }
     if (needs_header) {
-        output << csv_header << '\n';
+        output << csv_header_v2 << '\n';
     }
     output << rows;
     output.flush();
@@ -231,7 +235,12 @@ vector<QuoteSummary> summarize_csv(const string &path) {
         throw runtime_error("Could not read CSV file: " + path);
     }
     const auto header = read_csv_record(input);
-    if (!header || header->size() != 11 || header_text(*header) != csv_header) {
+    if (!header || (header_text(*header) != csv_header_v1 &&
+                    header_text(*header) != csv_header_v2)) {
+        throw runtime_error("CSV file has a different or missing header: " + path);
+    }
+    const bool has_book_timestamp = header_text(*header) == csv_header_v2;
+    if (header->size() != (has_book_timestamp ? 12 : 11)) {
         throw runtime_error("CSV file has a different or missing header: " + path);
     }
 
@@ -241,13 +250,21 @@ vector<QuoteSummary> summarize_csv(const string &path) {
     size_t row = 1;
     while (const auto record = read_csv_record(input)) {
         ++row;
-        if (record->size() != 11 || (*record)[0].empty() || (*record)[1].empty() ||
+        if (record->size() != (has_book_timestamp ? 12 : 11) || (*record)[0].empty() ||
+            (*record)[1].empty() ||
             (*record)[4].empty() || (*record)[5].empty() ||
             ((*record)[6].empty() != (*record)[7].empty()) ||
             ((*record)[8].empty() != (*record)[9].empty())) {
             throw runtime_error("Invalid quote CSV record " + to_string(row));
         }
         const auto &fields = *record;
+        const auto book_time = has_book_timestamp ? fields[11] : "";
+        if (!book_time.empty() &&
+            !all_of(book_time.begin(), book_time.end(), [](unsigned char character) {
+                return character >= '0' && character <= '9';
+            })) {
+            throw runtime_error("Invalid book timestamp in quote CSV record " + to_string(row));
+        }
         const optional<DecimalPrice> bid =
             fields[6].empty() ? nullopt : optional<DecimalPrice>(parse_price(fields[6]));
         const optional<DecimalPrice> ask =
@@ -266,6 +283,7 @@ vector<QuoteSummary> summarize_csv(const string &path) {
             summary.last_observed_at_utc = fields[0];
             summary.last_best_bid = fields[6];
             summary.last_best_ask = fields[8];
+            summary.last_book_timestamp_ms = book_time;
             record_spread(summary, bid, ask);
             summaries.push_back(std::move(summary));
             last_hashes.push_back(fields[10]);
@@ -284,6 +302,7 @@ vector<QuoteSummary> summarize_csv(const string &path) {
             summary.last_observed_at_utc = fields[0];
             summary.last_best_bid = fields[6];
             summary.last_best_ask = fields[8];
+            summary.last_book_timestamp_ms = book_time;
             record_spread(summary, bid, ask);
         }
     }
