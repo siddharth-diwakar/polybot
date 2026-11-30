@@ -1,0 +1,113 @@
+#include "market_data.hpp"
+
+#include <stdexcept>
+#include <string>
+
+using nlohmann::json;
+using namespace std;
+
+namespace {
+
+json string_array(const json &value, const string &field) {
+    const auto array = value.is_string() ? json::parse(value.get<string>()) : value;
+    if (!array.is_array() || array.size() != 2) {
+        throw runtime_error("Expected two entries in " + field);
+    }
+    for (const auto &entry : array) {
+        if (!entry.is_string() || entry.get<string>().empty()) {
+            throw runtime_error("Expected nonempty strings in " + field);
+        }
+    }
+    return array;
+}
+
+optional<PriceLevel> best_level(const json &levels) {
+    if (!levels.is_array()) {
+        throw runtime_error("Expected an order-book price array");
+    }
+    if (levels.empty()) {
+        return nullopt;
+    }
+    const auto &level = levels.back();
+    const auto price = level.at("price").get<string>();
+    const auto size = level.at("size").get<string>();
+    if (price.empty() || size.empty()) {
+        throw runtime_error("Empty order-book price or size");
+    }
+    return PriceLevel{price, size};
+}
+
+string csv_field(const string &value) {
+    string escaped = "\"";
+    for (const char character : value) {
+        if (character == '"') {
+            escaped += '"';
+        }
+        escaped += character;
+    }
+    escaped += '"';
+    return escaped;
+}
+
+} // namespace
+
+Market parse_market(const json &details) {
+    const auto version = details.at("version").get<string>();
+    string asset_field;
+    if (version == "v1") {
+        asset_field = "clobTokenIds";
+    } else if (version == "v2") {
+        asset_field = "positionIds";
+    } else {
+        throw runtime_error("Unsupported market version: " + version);
+    }
+
+    const auto labels = string_array(details.at("outcomes"), "outcomes");
+    const auto asset_ids = string_array(details.at(asset_field), asset_field);
+    bool order_book_enabled = false;
+    if (details.contains("enableOrderBook") && !details.at("enableOrderBook").is_null()) {
+        order_book_enabled = details.at("enableOrderBook").get<bool>();
+    }
+    return Market{details.at("slug").get<string>(),
+                  details.at("question").get<string>(),
+                  version,
+                  order_book_enabled,
+                  {{{labels[0].get<string>(), asset_ids[0].get<string>()},
+                    {labels[1].get<string>(), asset_ids[1].get<string>()}}}};
+}
+
+Quote parse_quote(const json &book, const string &asset_id) {
+    if (book.at("asset_id").get<string>() != asset_id) {
+        throw runtime_error("Order book asset ID does not match the market");
+    }
+    return Quote{best_level(book.at("bids")), best_level(book.at("asks")),
+                 book.at("hash").get<string>()};
+}
+
+string csv_snapshot(const Market &market, const array<Quote, 2> &quotes,
+                    const string &observed_at_utc) {
+    string rows;
+    for (size_t i = 0; i < market.outcomes.size(); ++i) {
+        const auto &outcome = market.outcomes[i];
+        const auto &quote = quotes[i];
+        const array<string, 10> fields = {
+            observed_at_utc,
+            market.slug,
+            market.question,
+            market.version,
+            outcome.label,
+            outcome.asset_id,
+            quote.best_bid ? quote.best_bid->price : "",
+            quote.best_bid ? quote.best_bid->size : "",
+            quote.best_ask ? quote.best_ask->price : "",
+            quote.best_ask ? quote.best_ask->size : ""};
+        for (size_t column = 0; column < fields.size(); ++column) {
+            if (column != 0) {
+                rows += ',';
+            }
+            rows += csv_field(fields[column]);
+        }
+        rows += ',' + csv_field(quote.book_hash) + '\n';
+    }
+    return rows;
+}
