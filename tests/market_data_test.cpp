@@ -107,16 +107,29 @@ int main() {
         const auto unique_suffix = chrono::steady_clock::now().time_since_epoch().count();
         const auto log_path =
             filesystem::temp_directory_path() / ("polybot-quote-log-" + to_string(unique_suffix));
-        append_csv(log_path.string(), v1, quotes, "2026-11-30T12:00:00Z");
-        append_csv(log_path.string(), v1, quotes, "2026-11-30T12:01:00Z");
+        auto log_market = v1;
+        log_market.question = "A,\n\"quoted\" question?";
+        append_csv(log_path.string(), log_market, quotes, "2026-11-30T12:00:00Z");
+        append_csv(log_path.string(), log_market, quotes, "2026-11-30T12:01:00Z");
+        auto changed_quotes = quotes;
+        changed_quotes[0].book_hash = "book-3";
+        changed_quotes[0].best_bid = PriceLevel{"0.3", "4"};
+        append_csv(log_path.string(), log_market, changed_quotes, "2026-11-30T12:02:00Z");
         ifstream logged(log_path);
-        string line;
-        size_t line_count = 0;
-        while (getline(logged, line)) {
-            ++line_count;
-        }
-        check(line_count == 5, "Two samples must produce one header and four data rows");
+        string header;
+        getline(logged, header);
+        check(header == "observed_at_utc,market_slug,question,version,outcome,asset_id,"
+                        "best_bid,bid_size,best_ask,ask_size,book_hash",
+              "The CSV header must be written once");
         logged.close();
+        const auto summaries = summarize_csv(log_path.string());
+        check(summaries.size() == 2 && summaries[0].samples == 3 &&
+                  summaries[0].book_changes == 1 && summaries[0].last_best_bid == "0.3" &&
+                  summaries[0].first_observed_at_utc == "2026-11-30T12:00:00Z" &&
+                  summaries[0].last_observed_at_utc == "2026-11-30T12:02:00Z" &&
+                  summaries[1].samples == 3 && summaries[1].book_changes == 0 &&
+                  summaries[1].last_best_bid.empty(),
+              "Summary must handle multiline CSV fields and track book changes per outcome");
 
         {
             ofstream wrong_header(log_path, ios::trunc);
@@ -124,6 +137,14 @@ int main() {
         }
         expect_error([&] { append_csv(log_path.string(), v1, quotes, "2026-11-30T12:02:00Z"); },
                      "Appending to a CSV with a different header must fail");
+        expect_error([&] { summarize_csv(log_path.string()); },
+                     "Summarizing a CSV with a different header must fail");
+        {
+            ofstream malformed(log_path, ios::trunc);
+            malformed << header << "\n\"unfinished";
+        }
+        expect_error([&] { summarize_csv(log_path.string()); },
+                     "Summarizing a malformed quoted CSV row must fail");
         filesystem::remove(log_path);
     } catch (const exception &error) {
         cerr << "Test failed: " << error.what() << '\n';

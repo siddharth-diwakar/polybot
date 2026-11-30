@@ -31,6 +31,14 @@ To collect a fixed series of snapshots, provide the market slug, CSV path, sampl
 
 The first sample runs immediately. Each later sample starts after the requested interval from the previous completed sample, so network time adds to the cadence. The interval must be at least one second. Each completed sample is flushed to disk; if a later request fails or you stop the program, earlier rows remain. The program rejects an existing file whose CSV header does not match its quote format.
 
+## Inspect a quote log
+
+```sh
+./build/polybot summarize build/quotes.csv
+```
+
+This command reads the CSV without making API requests. For each market outcome it reports the number of rows, changes between consecutive book hashes, the first and last recorded UTC times, and the last recorded best bid and ask. It rejects malformed CSV rows, including broken quoting.
+
 ## What is here
 
 | File | Purpose |
@@ -38,8 +46,8 @@ The first sample runs immediately. Each later sample starts after the requested 
 | `CMakeLists.txt` | Defines the C++20 executable, market-data library, and offline test. |
 | `src/main.cpp` | Fetches public market details and repeated batch order books, then prints or records the quotes. |
 | `src/market_data.hpp`, `src/market_data.cpp` | Parse V1/V2 market data and batch order books, and format CSV rows. |
-| `src/quote_log.hpp`, `src/quote_log.cpp` | Append compatible quote rows to a local CSV file. |
-| `tests/market_data_test.cpp` | Checks market versions, batch books, and CSV logging without network access. |
+| `src/quote_log.hpp`, `src/quote_log.cpp` | Append compatible quote rows and summarize a local CSV file. |
+| `tests/market_data_test.cpp` | Checks market versions, batch books, CSV logging, and offline summaries. |
 | `third_party/nlohmann/json.hpp` | Pinned JSON parser, version 3.12.0; included locally so builds work offline. |
 | `.gitignore` | Keeps build output and local `.env` secrets out of Git. |
 

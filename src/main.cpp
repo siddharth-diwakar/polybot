@@ -151,10 +151,33 @@ void print_quote(const Outcome &outcome, const Quote &quote) {
 
 int main(int argc, char *argv[]) {
     try {
+        if (argc > 1 && string(argv[1]) == "summarize") {
+            if (argc != 3) {
+                throw runtime_error("Usage: polybot summarize FILE");
+            }
+            const auto summaries = summarize_csv(argv[2]);
+            if (summaries.empty()) {
+                cout << "No quote rows found.\n";
+            }
+            for (const auto &summary : summaries) {
+                cout << summary.market_slug << " / " << summary.outcome << " (asset ID: "
+                     << summary.asset_id << ")\n"
+                     << "  Samples: " << summary.samples << ", book changes: "
+                     << summary.book_changes << '\n'
+                     << "  First observed: " << summary.first_observed_at_utc << '\n'
+                     << "  Last observed:  " << summary.last_observed_at_utc << '\n'
+                     << "  Last best bid: "
+                     << (summary.last_best_bid.empty() ? "none" : summary.last_best_bid) << '\n'
+                     << "  Last best ask: "
+                     << (summary.last_best_ask.empty() ? "none" : summary.last_best_ask) << '\n';
+            }
+            return 0;
+        }
         const auto options = parse_options(argc, argv);
         if (options.help) {
             cout << "Usage: polybot [market-slug] [--csv FILE] "
                     "[--samples N --interval SECONDS]\n"
+                    "       polybot summarize FILE\n"
                     "Reads public quotes. Repeated samples require a slug and CSV file.\n";
             return 0;
         }
