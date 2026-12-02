@@ -13,7 +13,7 @@ ctest --test-dir build --output-on-failure
 ./build/polybot
 ```
 
-`cmake -S . -B build` creates the build instructions in `build/`. `cmake --build build` compiles the program, and `ctest` runs its offline parsing tests. The last command lists five markets, selects the first, and prints both outcomes' asset IDs, best bids, best asks, and available sizes. To inspect a specific market, copy a slug from the list and run `./build/polybot YOUR_SLUG`. The `compile_commands.json` file in `build/` lets C++ editor tools understand the project.
+`cmake -S . -B build` creates the build instructions in `build/`. `cmake --build build` compiles the program, and `ctest` runs its offline parsing tests. The last command lists five markets, selects the first, and prints both outcomes' asset IDs, best bids, best asks, and available sizes. It selects the highest bid and lowest ask by exact decimal value, regardless of the order of levels in the response. To inspect a specific market, copy a slug from the list and run `./build/polybot YOUR_SLUG`. The `compile_commands.json` file in `build/` lets C++ editor tools understand the project.
 
 ## Collect quotes
 
@@ -50,6 +50,7 @@ This command reads the CSV without making API requests. For each market outcome 
 | `CMakeLists.txt` | Defines the C++20 executable, market-data library, and offline test. |
 | `src/main.cpp` | Fetches public market details and repeated batch order books, then prints or records the quotes. |
 | `src/market_data.hpp`, `src/market_data.cpp` | Parse V1/V2 market data and batch order books, and format CSV rows. |
+| `src/price.hpp`, `src/price.cpp` | Validate and compare quote prices without floating-point rounding. |
 | `src/quote_log.hpp`, `src/quote_log.cpp` | Append compatible quote rows and summarize a local CSV file. |
 | `tests/market_data_test.cpp` | Checks market versions, batch books, CSV logging, and offline summaries. |
 | `third_party/nlohmann/json.hpp` | Pinned JSON parser, version 3.12.0; included locally so builds work offline. |

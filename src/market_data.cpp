@@ -1,4 +1,5 @@
 #include "market_data.hpp"
+#include "price.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -23,20 +24,26 @@ json string_array(const json &value, const string &field) {
     return array;
 }
 
-optional<PriceLevel> best_level(const json &levels) {
+optional<PriceLevel> best_level(const json &levels, bool is_bid) {
     if (!levels.is_array()) {
         throw runtime_error("Expected an order-book price array");
     }
-    if (levels.empty()) {
-        return nullopt;
+    optional<PriceLevel> best;
+    optional<DecimalPrice> best_price;
+    for (const auto &level : levels) {
+        const auto price = level.at("price").get<string>();
+        const auto size = level.at("size").get<string>();
+        if (price.empty() || size.empty()) {
+            throw runtime_error("Empty order-book price or size");
+        }
+        const auto parsed = parse_price(price);
+        if (!best_price || (is_bid ? compare_prices(parsed, *best_price) >= 0
+                                  : compare_prices(parsed, *best_price) <= 0)) {
+            best = PriceLevel{price, size};
+            best_price = parsed;
+        }
     }
-    const auto &level = levels.back();
-    const auto price = level.at("price").get<string>();
-    const auto size = level.at("size").get<string>();
-    if (price.empty() || size.empty()) {
-        throw runtime_error("Empty order-book price or size");
-    }
-    return PriceLevel{price, size};
+    return best;
 }
 
 string csv_field(const string &value) {
@@ -106,7 +113,7 @@ Quote parse_quote(const json &book, const string &asset_id) {
     if (book.at("asset_id").get<string>() != asset_id) {
         throw runtime_error("Order book asset ID does not match the market");
     }
-    return Quote{best_level(book.at("bids")), best_level(book.at("asks")),
+    return Quote{best_level(book.at("bids"), true), best_level(book.at("asks"), false),
                  book.at("hash").get<string>(), book_timestamp(book)};
 }
 

@@ -76,7 +76,24 @@ int main() {
                   quote.best_ask && quote.best_ask->price == "0.8" &&
                   quote.best_ask->size == "7" &&
                   quote.book_timestamp_ms == "1782753357257",
-              "Best bid and ask must use the last price levels");
+              "Best bid and ask must select the highest bid and lowest ask");
+        auto unsorted_book = book;
+        unsorted_book["bids"] = json::array({{{"price", "0.3"}, {"size", "1"}},
+                                                {{"price", "0.3000000000000001"}, {"size", "2"}},
+                                                {{"price", "0.2"}, {"size", "3"}}});
+        unsorted_book["asks"] = json::array({{{"price", "0.8"}, {"size", "4"}},
+                                                {{"price", "0.8000000000000001"}, {"size", "5"}},
+                                                {{"price", "0.9"}, {"size", "6"}}});
+        const auto unsorted_quote = parse_quote(unsorted_book, "v1-yes");
+        check(unsorted_quote.best_bid &&
+                  unsorted_quote.best_bid->price == "0.3000000000000001" &&
+                  unsorted_quote.best_bid->size == "2" && unsorted_quote.best_ask &&
+                  unsorted_quote.best_ask->price == "0.8" &&
+                  unsorted_quote.best_ask->size == "4",
+              "Best prices must be selected exactly, regardless of level order");
+        unsorted_book["bids"][2]["price"] = "1.0001";
+        expect_error([&] { parse_quote(unsorted_book, "v1-yes"); },
+                     "Invalid order-book prices must fail during quote parsing");
         auto numeric_timestamp_book = book;
         numeric_timestamp_book["timestamp"] = 1782753357257ULL;
         check(parse_quote(numeric_timestamp_book, "v1-yes").book_timestamp_ms ==
