@@ -197,6 +197,7 @@ void append_csv(const string &path, const Market &market, const array<Quote, 2> 
 
     bool needs_header = true;
     bool include_book_timestamp = true;
+    bool needs_record_separator = false;
     if (exists) {
         ifstream input(path, ios::binary);
         if (!input) {
@@ -209,9 +210,21 @@ void append_csv(const string &path, const Market &market, const array<Quote, 2> 
             }
             needs_header = false;
             include_book_timestamp = header == csv_header_v2;
+            input.seekg(-1, ios::end);
+            char last_character;
+            if (!input.get(last_character)) {
+                throw runtime_error("Could not inspect end of CSV file: " + path);
+            }
+            needs_record_separator = last_character != '\n';
         } else if (!input.eof()) {
             throw runtime_error("Could not read CSV file: " + path);
         }
+    }
+
+    // A complete final CSV record may omit its newline. Validate the log before
+    // inserting a separator so an incomplete trailing row is not extended.
+    if (needs_record_separator) {
+        summarize_csv(path);
     }
 
     const auto rows = csv_snapshot(market, quotes, observed_at_utc, include_book_timestamp);
@@ -221,6 +234,9 @@ void append_csv(const string &path, const Market &market, const array<Quote, 2> 
     }
     if (needs_header) {
         output << csv_header_v2 << '\n';
+    }
+    if (needs_record_separator) {
+        output << '\n';
     }
     output << rows;
     output.flush();

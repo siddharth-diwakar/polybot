@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -189,6 +190,40 @@ int main() {
                   legacy_summaries[0].last_book_timestamp_ms.empty(),
               "Existing CSV logs must remain appendable and readable");
         filesystem::remove(legacy_path);
+
+        const auto no_newline_path = filesystem::temp_directory_path() /
+                                     ("polybot-no-newline-log-" + to_string(unique_suffix));
+        auto first_rows = csv_snapshot(log_market, quotes, "2026-11-30T12:00:00Z");
+        first_rows.pop_back();
+        {
+            ofstream no_newline(no_newline_path);
+            no_newline << header << '\n' << first_rows;
+        }
+        append_csv(no_newline_path.string(), log_market, quotes, "2026-11-30T12:01:00Z");
+        const auto repaired = summarize_csv(no_newline_path.string());
+        check(repaired.size() == 2 && repaired[0].samples == 2 && repaired[1].samples == 2,
+              "Appending must separate a complete final row without a newline");
+        {
+            ofstream incomplete(no_newline_path, ios::trunc);
+            incomplete << header << '\n' << "\"2026-11-30T12:00:00Z\",\"test-market\"";
+        }
+        expect_error([&] {
+            append_csv(no_newline_path.string(), log_market, quotes, "2026-11-30T12:01:00Z");
+        }, "Appending must reject an incomplete final row");
+        {
+            ifstream unchanged(no_newline_path);
+            const string contents((istreambuf_iterator<char>(unchanged)), istreambuf_iterator<char>());
+            check(contents == header + "\n\"2026-11-30T12:00:00Z\",\"test-market\"",
+                  "Rejecting an incomplete row must leave the CSV unchanged");
+        }
+        {
+            ofstream header_only(no_newline_path, ios::trunc);
+            header_only << header << '\n';
+        }
+        append_csv(no_newline_path.string(), v1, quotes, "2026-11-30T12:00:00Z");
+        check(summarize_csv(no_newline_path.string())[0].samples == 1,
+              "Appending to a header-only CSV must write the first snapshot");
+        filesystem::remove(no_newline_path);
 
         changed_quotes[0].best_bid = PriceLevel{"0.3", "4"};
         changed_quotes[0].book_timestamp_ms = "bad-time";

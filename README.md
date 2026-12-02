@@ -33,6 +33,8 @@ To collect a fixed series of snapshots, provide the market slug, CSV path, sampl
 
 The first sample runs immediately. Each later sample starts after the requested interval from the previous completed sample, so network time adds to the cadence. The interval must be at least one second. Each completed sample is flushed to disk; if a later request fails or you stop the program, earlier rows remain. The program rejects an existing file whose CSV header does not match its quote format.
 
+If an existing log's final row is complete but lacks a trailing newline, the next append adds one. An incomplete final row is rejected so the log can be repaired before more samples are recorded.
+
 ## Inspect a quote log
 
 ```sh
