@@ -1,5 +1,6 @@
 #include "market_data.hpp"
 #include "quote_log.hpp"
+#include "utc_time.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -46,6 +47,16 @@ json market_details(const string &version) {
 
 int main() {
     try {
+        const auto sample_time = chrono::sys_days{chrono::year{2026} / 12 / 2} +
+                                 chrono::hours{15} + chrono::minutes{4} +
+                                 chrono::seconds{5} + chrono::milliseconds{7};
+        check(format_utc(sample_time) == "2026-12-02T15:04:05.007Z" &&
+                  format_utc(sample_time + chrono::milliseconds{992}) ==
+                      "2026-12-02T15:04:05.999Z" &&
+                  format_utc(sample_time + chrono::milliseconds{993}) ==
+                      "2026-12-02T15:04:06.000Z",
+              "UTC observation times must retain milliseconds across second boundaries");
+
         const auto v1 = parse_market(market_details("v1"));
         const auto v2 = parse_market(market_details("v2"));
         check(v1.order_book_enabled && v1.outcomes[0].asset_id == "v1-yes" &&

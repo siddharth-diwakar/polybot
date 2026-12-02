@@ -1,5 +1,6 @@
 #include "market_data.hpp"
 #include "quote_log.hpp"
+#include "utc_time.hpp"
 
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
@@ -7,7 +8,6 @@
 #include <array>
 #include <charconv>
 #include <chrono>
-#include <ctime>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -120,19 +120,6 @@ string request_url(const string &url, const string *post_body = nullptr) {
     return body;
 }
 
-string utc_now() {
-    const auto now = chrono::system_clock::to_time_t(chrono::system_clock::now());
-    tm utc{};
-    if (gmtime_r(&now, &utc) == nullptr) {
-        throw runtime_error("Could not format UTC timestamp");
-    }
-    char timestamp[21];
-    if (strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%SZ", &utc) == 0) {
-        throw runtime_error("Could not format UTC timestamp");
-    }
-    return timestamp;
-}
-
 void print_quote(const Outcome &outcome, const Quote &quote) {
     cout << "\nOrder book for " << outcome.label << ":\n";
     cout << "Best bid: " << (quote.best_bid ? quote.best_bid->price : "none");
@@ -241,8 +228,10 @@ int main(int argc, char *argv[]) {
             if (sample != 0) {
                 this_thread::sleep_for(chrono::seconds(options.interval_seconds));
             }
-            const auto books = nlohmann::json::parse(
-                request_url("https://clob.polymarket.com/books", &book_request_body));
+            const auto response =
+                request_url("https://clob.polymarket.com/books", &book_request_body);
+            const auto observed_at_utc = format_utc(chrono::system_clock::now());
+            const auto books = nlohmann::json::parse(response);
             const auto quotes = parse_books(books, market.outcomes);
             if (options.samples > 1) {
                 cout << "\nSample " << sample + 1 << '/' << options.samples << '\n';
@@ -251,7 +240,7 @@ int main(int argc, char *argv[]) {
                 print_quote(market.outcomes[i], quotes[i]);
             }
             if (!options.csv_path.empty()) {
-                append_csv(options.csv_path, market, quotes, utc_now());
+                append_csv(options.csv_path, market, quotes, observed_at_utc);
                 cout << "Appended two quote rows to " << options.csv_path << '\n';
             }
         }

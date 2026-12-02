@@ -21,7 +21,7 @@ ctest --test-dir build --output-on-failure
 ./build/polybot YOUR_SLUG --csv build/quotes.csv
 ```
 
-Each run appends one row per outcome to the CSV file, adding a header if the file is empty. The program requests both order books together through Polymarket's [batch order-book endpoint](https://docs.polymarket.com/market-data/prices-order-books). The shared `observed_at_utc` value records when this program finished reading the response; it does not claim an atomic exchange snapshot. New logs also include each outcome's `book_timestamp_ms` from the API, when available, as Unix epoch milliseconds. This lets you compare the book's source time with the program's observation time. Empty bids or asks produce empty price and size fields. The book hash can help identify repeated reads of an unchanged book. Running the command again adds another pair of rows. Files under `build/` are ignored by Git.
+Each run appends one row per outcome to the CSV file, adding a header if the file is empty. The program requests both order books together through Polymarket's [batch order-book endpoint](https://docs.polymarket.com/market-data/prices-order-books). The shared `observed_at_utc` value is captured as soon as the response is read, with millisecond precision; it does not claim an atomic exchange snapshot. New logs also include each outcome's `book_timestamp_ms` from the API, when available, as Unix epoch milliseconds. This lets you compare the book's source time with the program's observation time. Earlier logs with second-precision observation times remain readable and appendable. Empty bids or asks produce empty price and size fields. The book hash can help identify repeated reads of an unchanged book. Running the command again adds another pair of rows. Files under `build/` are ignored by Git.
 
 Logs made before `book_timestamp_ms` was added remain readable and appendable. The program keeps their original 11-column format; use a new CSV file to start recording the source timestamp.
 
@@ -52,6 +52,7 @@ This command reads the CSV without making API requests. For each market outcome 
 | `src/market_data.hpp`, `src/market_data.cpp` | Parse V1/V2 market data and batch order books, and format CSV rows. |
 | `src/price.hpp`, `src/price.cpp` | Validate and compare quote prices without floating-point rounding. |
 | `src/quote_log.hpp`, `src/quote_log.cpp` | Append compatible quote rows and summarize a local CSV file. |
+| `src/utc_time.hpp`, `src/utc_time.cpp` | Format response observation times in UTC with milliseconds. |
 | `tests/market_data_test.cpp` | Checks market versions, batch books, CSV logging, and offline summaries. |
 | `third_party/nlohmann/json.hpp` | Pinned JSON parser, version 3.12.0; included locally so builds work offline. |
 | `.gitignore` | Keeps build output and local `.env` secrets out of Git. |
